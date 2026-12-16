@@ -1,0 +1,384 @@
+diff --git a/AGENTS.md b/AGENTS.md
+new file mode 100644
+index 0000000..a133c21
+--- /dev/null
++++ b/AGENTS.md
+@@ -0,0 +1,107 @@
++# AGENTS.md — Codex 개발 규칙
++
++온누리상품권 가맹점 안내 챗봇. React(Vite) + FastAPI + LangGraph ReAct Agent(Gemini).
++
++- 현재 상태, 주요 함수, 이슈 → `HANDOVER.md`
++- 추천 답변(`rag_search`) 개선 계획 → `REPLY_PLAN.md`
++- 기능 설명, 실험 상세, 스크린샷 → `README.md` (일부 내용이 코드와 다름. `HANDOVER.md` §6 참고)
++- 이 저장소에는 `CLAUDE.md`가 없다. 이 규칙은 코드, git log, `.claude/settings.local.json`의 실행 이력에서 도출했다.
++
++## 1. 절대 규칙
++
++1. **비밀값 금지**: API 키, 토큰, `.env`, `api_keys.txt` 내용을 코드, 문서, 로그, 커밋에 넣지 않는다. 변수 이름만 쓴다.
++2. **env 파일 커밋 금지**: `.env*` 파일을 새로 커밋하지 않는다(`.env.example` 제외). 현재 `.gitignore`의 `*.env` 패턴은 `.env.vercel` 같은 이름을 막지 못한다.
++3. **벡터DB를 함부로 재생성하지 않는다**: `python src/rag_setup.py`는 `vectordb/chroma_db`를 **삭제한 뒤** 다시 만들고, 유료/한도가 있는 임베딩 API를 호출한다. 사용자 승인 없이 실행하지 않는다.
++4. **운영 설정은 승인 후에만 변경한다**: `backend/main.py`의 CORS `allow_origins`, `requirements.txt`, `frontend/.env.production`, Railway/Vercel 설정이 여기에 해당한다.
++5. **Linux 배포 호환**: `requirements.txt`에 Windows 전용 패키지(`pywin32` 등)나 Streamlit을 넣지 않는다. 테스트, 평가용 패키지도 넣지 않는다(배포 이미지 최소화 목적).
++6. **`master`에 push하면 자동 배포될 수 있다**(감시 브랜치는 미검증). push는 사용자가 요청할 때만 한다.
++
++## 2. 환경과 실행
++
++- Python 3.11, conda 환경 `new_env`. 모든 명령은 **프로젝트 루트**에서 실행한다.
++- Windows 콘솔에서 한글이나 이모지 때문에 오류가 나면 `PYTHONIOENCODING=utf-8` 또는 `python -X utf8`을 쓴다.
++
++```bash
++uvicorn backend.main:app --reload            # 백엔드 :8000
++cd frontend && npm run dev                   # 프론트 :5173 (/api 프록시 → :8000)
++python src/rag_setup.py                      # 벡터DB 재생성: uvicorn 종료 후, 승인 후에만
++pytest tests/ -v                             # 실제 Gemini 호출 (한도 소모)
++```
++
++- `python -m src.rag_setup`은 실패한다. `rag_setup.py`가 `import search_engine`을 패키지 경로 없이 하기 때문이다.
++- 테스트, 평가용 추가 패키지(requirements에 없음): `pytest`, `ragas==0.4.3`, `tqdm`, `langchain-text-splitters`.
++
++## 3. 코드 규칙
++
++- **경로**: `Path(__file__).resolve()` 기준 절대경로를 쓴다. CWD에 의존하는 상대경로를 새로 만들지 않는다.
++- **LLM/임베딩**: 반드시 `src/llm_config.py`의 `get_llm()`, `get_embeddings()`를 쓴다. 모델명을 다른 곳에 하드코딩하지 않는다.
++  - 임베딩 모델을 바꾸면 벡터DB 전체를 재생성해야 한다(차원 3072, 불일치하면 검색 실패).
++- **Gemini 응답**: `content`가 `list[dict]`로 올 수 있다. LLM 출력은 항상 `extract_text()`(`src/chatbot.py`)를 거친다. 이를 빠뜨려서 Query Rewrite가 조용히 실패하던 버그가 있었다.
++- **Tool 추가/변경**: 다음을 한 묶음으로 수정한다.
++  - `@tool` docstring
++  - `SYSTEM_PROMPT`의 "도구 선택 기준"
++  - `tools` 리스트
++  - `tests/test_agent.py` 케이스
++  - 라우팅은 코드가 아니라 LLM이 docstring과 프롬프트를 보고 결정한다.
++- **카테고리 키워드**: `src/category_taxonomy.py`의 `CATEGORY_EXPANSIONS`에서만 관리한다. 문자열 매칭에는 `str.contains(..., regex=False)`를 쓴다(`음식(한식)` 같은 괄호 값 때문).
++- **`src/chatbot.py`는 import 시점에 무거운 초기화를 한다**(CSV, Chroma, CrossEncoder, Agent). 모듈 최상단에 무거운 작업을 더 추가하지 않는다.
++- **스타일**: 타입힌트(`list[str]`, `dict[str, str]`), 한글 docstring/주석, `# ─── 섹션 ───` 구분선을 쓴다. linter/formatter 설정은 없으니 주변 코드 스타일을 따른다.
++- **프론트**: 함수형 컴포넌트와 CSS Modules(`*.module.css`)를 쓴다. 백엔드 주소는 `import.meta.env.VITE_API_URL`로 받는다.
++- **레거시는 수정하지 않는다**: `___old/`, `mcp_server___old/`, `backend/routers/search___old.py`, `app*.py`, `multipage.py`.
++
++## 4. 변경 후 검증 (필수)
++
++| 변경 대상 | 실행 |
++|---|---|
++| `src/chatbot.py`, `src/category_taxonomy.py` | `pytest tests/test_agent.py -v` |
++| `src/llm_config.py`, 벡터DB | `pytest tests/test_step1_gemini.py -v` |
++| `backend/` | uvicorn 기동 후 `curl localhost:8000/health`, `POST /api/chat` 1회 |
++| `frontend/` | `cd frontend && npm run build` |
++| `rag_search` 검색/답변 로직 | `python experiments/ragas_comparison.py` (결과 CSV를 덮어쓰므로 먼저 백업) |
++
++- 테스트는 실제 API를 호출하므로 Gemini 429가 날 수 있다. 429로 실패한 것은 코드 실패로 보고하지 말고 "한도로 미실행"이라고 구분해서 보고한다.
++
++## 5. 응답 규칙
++
++- 개발 중간 설명은 1~3줄로 제한한다.
++- 최종 답변은 기본 15줄 이내로 쓴다.
++- 이미 설명한 내용은 반복하지 않는다.
++- 수정한 핵심 코드만 보여주고, 전체 코드는 출력하지 않는다.
++- 작업 결과는 **구현 내용 → 수정 이유 → 검증 결과 → 미해결 사항 → 다음 작업** 순으로 정리한다.
++- 상세 설명은 사용자가 요청할 때만 제공한다.
++- 답변을 짧게 쓰더라도 코드 정확성, 안정성, 테스트 수준은 낮추지 않는다(§4 검증 생략 금지).
++- **파일을 수정하면 바로 채팅 본문에 실제 diff를 보여준다.**
++  - ` ```diff ` 블록으로 `+`(추가)와 `-`(삭제)를 구분한다.
++  - 주요 변경 hunk는 생략하지 않고 전부 표시한다. 파일 전체를 출력하지 않는다는 규칙은 그대로 유지한다.
++- 개발 중간 과정(실행한 명령, 판단 근거)은 1~3줄로 출력한다.
++- 테스트 결과는 실행한 명령과 통과/실패 요약 줄(실패 시 에러 핵심 줄 포함)을 출력한다.
++
++## 6. 진행 기록 (`PROGRESS.md`)
++
++- 주요 기능 개발이 끝날 때마다 `PROGRESS.md`를 갱신한다. 주요 기능이란 Tool 추가/변경, API 추가, 검색·답변 파이프라인 변경, 배포 구성 변경, 평가 실험 완료를 말한다.
++- 항목 형식은 `PROGRESS.md` 상단 템플릿을 따른다. 최신 항목이 위에 오고, 날짜는 절대 날짜(YYYY-MM-DD)로 쓴다.
++- 검증하지 않은 내용은 "미검증"으로 명시한다. 세부 내용은 HANDOVER.md나 README를 참조하는 링크로 대신한다.
++- 기능 코드와 같은 커밋에 포함하거나, 바로 다음 `Chore:` 커밋으로 반영한다.
++
++## 7. 변경 이력 보관 (`docs/changes/`)
++
++파일을 수정하는 작업 1건마다 새 폴더를 만든다. 이력은 영구 보관한다.
++
++```
++docs/changes/YYYYMMDD-HHMM_<작업-slug>/
++  CHANGE.md          # 구현 내용, 수정 이유, 검증 결과(명령+결과), 미해결 사항, 다음 작업, 변경 파일 목록
++  changes.diff       # 실제 unified diff
++  <작업-slug>.zip    # 배포용: 변경/추가된 파일만, 저장소 상대경로 유지
++```
++
++- **기존 이력은 덮어쓰지도, 수정하지도, 삭제하지도 않는다.** 같은 이름의 폴더가 이미 있으면 `_2`, `_3` 접미사를 붙인다. 잘못된 기록은 새 이력에서 정정한다.
++- diff 생성 방법:
++  - 추적 파일: `git diff -- <파일>`
++  - 신규(untracked) 파일: `git diff --no-index /dev/null <파일>`
++- ZIP과 `.diff`에는 비밀값(`.env*`, `api_keys.txt`)과 `vectordb/`, `node_modules/`를 포함하지 않는다.
++- ⚠️ `backend/main.py`가 `docs/` 전체를 `/docs` 경로로 정적 서빙한다. 그래서 배포 서버에서 변경 이력과 ZIP이 공개될 수 있다. 민감한 내용은 이력에 적지 않는다.
++
++## 8. 커밋
++
++- 형식: `Feat:` / `Fix:` / `Chore:` + 한글 요약 (예: `Feat: 리랭커+쿼리 리라이트`). 기존 로그에는 소문자(`feat:`)도 섞여 있다.
++- 실험 결과 CSV와 코드 변경은 커밋을 분리한다(기존 관례: `Feat:` 스크립트 / `Chore:` 결과).
+diff --git a/HANDOVER.md b/HANDOVER.md
+new file mode 100644
+index 0000000..1ae4b8a
+--- /dev/null
++++ b/HANDOVER.md
+@@ -0,0 +1,105 @@
++# HANDOVER.md — 인수인계 (2026-12-15 기준)
++
++표기: **[확인]** = 코드, 파일, git으로 직접 확인함 · **[미검증]** = 저장소만으로 확인 불가하거나 추정 · **[계획]** = 아직 구현 안 됨
++개발 규칙은 `AGENTS.md`, 추천 답변 개선은 `REPLY_PLAN.md`, 기능/실험 상세는 `README.md`를 참조한다.
++
++## 1. 현재 구현 상태
++
++| 영역 | 상태 | 근거 |
++|---|---|---|
++| 챗봇 API `POST /api/chat` | [확인] 구현됨 | `backend/routers/chat.py` → `src/chatbot.py:process_query` |
++| PDF 보고서 `GET /api/report` | [확인] 구현됨 (NanumGothic 번들 폰트) | `backend/routers/report.py` |
++| 헬스체크 `GET /health` | [확인] | `backend/main.py` |
++| React 페이지 6종(Chat, Report, DataInsights, Architecture, Manual, QuestionGuide) | [확인] | `frontend/src/` |
++| 배포 (Railway 백엔드 / Vercel 프론트) | [확인] URL이 README 8·10행에 있음 / [미검증] 현재 가동 여부 | README, `.vercel/project.json` |
++| 로컬 벡터DB | [확인] 컬렉션 `langchain`, 차원 3072, 문서 5,000건 (sqlite 읽기 전용 조회) | `vectordb/chroma_db/chroma.sqlite3` |
++| MCP 서버 | [확인] 미사용, 실행 불가(import 경로 `mcp_server.`가 폴더명 `mcp_server___old`와 다름) | `mcp_server___old/` |
++| Streamlit 구버전 | [확인] 레거시로 남아 있음 | `app.py`, `___old/` |
++
++## 2. 주요 파일과 함수
++
++| 파일 | 함수/객체 | 역할 |
++|---|---|---|
++| `src/chatbot.py` | `pandas_filter` | 지역, 품목(온톨로지 확장), 디지털/지류 필터. `limit=20` |
++| | `rag_search` → `rewrite_query` | Query Rewrite → `similarity_search(k=10)` → CrossEncoder → top3 |
++| | `faq_answer` | `FAQ_DB` 9개 항목 키워드 매칭 (LLM 미사용) |
++| | `market_analysis` | 시/도 단위 업종 포화도(≥1.3 치열, ≤0.7 낮음), 디지털 비율, 가맹점이 적은 지역 Top3 |
++| | `SYSTEM_PROMPT`, `agent_app` | `create_react_agent`. 라우팅은 LLM이 결정 |
++| | `process_query(query, history)` | 최근 3턴 history를 메시지로 변환해 agent 호출. 예외는 고정 문구로 반환 |
++| | `extract_text` | Gemini의 `list[dict]` content 처리 |
++| `src/llm_config.py` | `get_llm`, `get_embeddings` | `gemini-3.1-flash-lite` / `models/gemini-embedding-001` |
++| `src/category_taxonomy.py` | `CATEGORY_EXPANSIONS`, `expand_category`, `ALL_CATEGORY_TERMS` | 대분류 → 취급품목 키워드 매핑 |
++| `src/rag_setup.py` | (스크립트) | DB 삭제 → `document_list[:5000]` 청킹(500/100) → 임베딩 저장 |
++| `src/search_engine.py` | `document_list`, 검색/통계 함수 | rag_setup용 문서 생성. 상대경로 사용 |
++| `experiments/ragas_comparison.py` | `retrieve_mode_a/b`, `build_sample` | 추천 답변 전/후 비교 (`REPLY_PLAN.md` §3) |
++
++- 대화 상태 [확인]: 서버는 무상태다. 프론트가 `history: [[user, bot], ...]`를 매번 보낸다. checkpointer는 없다.
++- 환경변수 이름 [확인]:
++  - `GOOGLE_API_KEY`(필수)
++  - `LANGCHAIN_TRACING_V2`, `LANGCHAIN_ENDPOINT`, `LANGCHAIN_API_KEY`, `LANGCHAIN_PROJECT`
++  - `VITE_API_URL`(프론트)
++  - `OPENAI_API_KEY`는 `.env.example`에만 있고 코드에서 쓰지 않는다.
++  - 로드 위치: `src/llm_config.py`는 `.env`, `src/chatbot.py`는 `api_keys.txt`를 로드한다.
++
++## 3. 기술적 의사결정 (git log 근거)
++
++| 결정 | 이유 | 커밋 |
++|---|---|---|
++| Streamlit → React + FastAPI | 리팩토링 (README "데이터 플로우" 전/후) | — |
++| 규칙 분기 → LangGraph ReAct Tool-calling | 복합 조건 자동 분기 | `df4e219` |
++| 임베딩 OpenAI → Gemini | 단일 공급자 (README 기술스택에는 아직 OpenAI로 표기) | `093719b` |
++| LLM `gemini-2.5-flash` → `gemini-3.1-flash-lite` | RAGAS 평가 중 변경. 정확한 사유는 [미검증] | `307e3a7` |
++| 그래프DB 대신 dict 온톨로지 | 기존 pandas 구조 유지. "음식점" 매칭 3,132 → 23,226건 (README "온톨로지") | `2540bba` |
++| Query Rewrite + CrossEncoder | 어휘 불일치(recall), 벡터 순위 정밀도 문제 (README "RAG 고도화") | `86fe1b9` |
++| requirements 최소화, langchain 버전 고정 해제 | 원본은 Windows freeze(UTF-16)라 `pywin32==311`, `streamlit`이 포함되어 Linux 빌드 실패. `langchain-core==1.2.4` 고정 시 `langchain-google-genai`와 충돌 | `19b04c7`, `17255c7`, `1176932` |
++| PDF 폰트를 번들 NanumGothic으로 | 배포 환경에 Windows 폰트 없음 | `b00370a` |
++
++## 4. 테스트와 평가 결과
++
++- **pytest** [미검증]: 저장된 실행 결과가 없다. 이번 인수인계에서도 실행하지 않았다(실제 Gemini 호출, 한도 소모).
++  - `tests/test_agent.py`: 라우팅 5케이스
++  - `tests/test_step1_gemini.py`: 3케이스
++- **청크 튜닝** [확인] `experiments/chunk_experiment.csv`:
++  - k=5 평균 92%, k=10 평균 90%. chunk_size(500/1000/2000)는 결과에 영향 없음(문서가 짧음).
++  - 상세는 README "RAG 파라미터 튜닝".
++- **RAGAS 1차** [확인] `experiments/ragas_result.csv`: 질문 3개. context_recall은 모두 1.0이지만 reference가 Mode A 검색 결과에서 뽑은 상호명이라 편향되어 있다.
++- **RAGAS 전/후 비교** [확인] `experiments/ragas_comparison.csv`: 수치는 `REPLY_PLAN.md` §3.
++- **"RAG 단독 30% → 하이브리드 92%"** [미검증]: 저장소에서 30%의 근거를 찾지 못했다. 92%는 청크 튜닝 수치와 같다.
++
++## 5. 배포
++
++| 항목 | 상태 |
++|---|---|
++| Railway Start Command | [미검증] 저장소에 Procfile/railway.json 없음. 추정: `uvicorn backend.main:app --host 0.0.0.0 --port $PORT` |
++| Railway에서 chroma_db를 어떻게 확보하는지 | [미검증] `vectordb/`가 gitignore 대상. 비어 있으면 `rag_search`가 "찾을 수 없습니다"를 반환 |
++| Vercel Root Directory | [미검증] `frontend` 예상 |
++| `VITE_API_URL` | [확인] `frontend/.env.production`에 정의(빌드 타임 주입) |
++| 자동 배포 | [확인] `.github/workflows` 없음. 플랫폼 Git 연동 방식. [미검증] 감시 브랜치(`master`/`main` 둘 다 원격에 있음) |
++| CORS | [확인] `localhost:5173`, `chatbot-project-seven-ruddy.vercel.app`만 허용 |
++| `/docs` | [확인·코드 해석] FastAPI Swagger(`/docs`)와 정적 마운트(`/docs/<파일>`)가 공존 |
++
++## 6. 미해결 이슈
++
++| # | 이슈 | 분류 |
++|---|---|---|
++| 1 | **`.env.vercel`, `.env.production.local`이 git에 추적되며 `VERCEL_OIDC_TOKEN` 값이 포함된 채 `origin/master`에 push됨**(`ed59388`, `4576ae1`). API 키 3종은 `[SENSITIVE]`로 마스킹됨. `api_keys.txt`, `.env`는 미추적 | [확인] 보안. 토큰 만료 여부 [미검증] |
++| 2 | RAGAS `context_precision`이 모든 평가에서 0.0. 같은 샘플의 recall은 1.0인 경우도 있음 | [확인] 현상 / [미검증] 원인 |
++| 3 | `experiments/ragas_eval.py`가 이제 존재하지 않는 `src.chatbot.retriever`를 import해서 실행 불가 | [확인] |
++| 4 | Gemini 무료 티어 429. `process_query`가 예외를 삼켜 사용자에게는 "일시적인 오류"만 표시됨 | [확인] 처리 방식 / [미검증] 한도 수치 |
++| 5 | Windows ChromaDB 파일 잠금: uvicorn 실행 중 `rag_setup.py`의 `rmtree`가 `PermissionError` | [확인] 코드 대응은 `chunk_tuning.py:_rmtree_safe`에만 있음 |
++| 6 | 상대경로 잔존: `src/search_engine.py`, `src/rag_setup.py` (루트에서만 동작) | [확인] |
++| 7 | `chat_endpoint`가 `async`인데 동기 `process_query`를 호출해 이벤트 루프 블로킹 | [확인] 코드 / [미검증] 실제 영향 |
++| 8 | README와 코드 불일치. 모델명(2.5 Flash), 임베딩(OpenAI), `python -m src.rag_setup`, "DB 재사용", 맑은 고딕 폰트 | [확인] |
++| 9 | requirements에 테스트/평가 패키지 없음. langchain 계열 버전 미고정으로 재현성 낮음 | [확인] |
++
++## 7. 향후 작업 (우선순위순) [계획]
++
++1. 이슈 1 조치: `git rm --cached .env.vercel .env.production.local`, `.gitignore`에 `.env*`와 `!.env.example` 추가, 토큰 무효화 확인. **사용자 승인 필요.**
++2. README 불일치 수정(이슈 8). 배포 URL은 이미 반영됨(`58ce234`).
++3. 추천 답변 품질 개선과 `context_precision` 조사 → `REPLY_PLAN.md`.
++4. LangGraph checkpointer(`MemorySaver` 등)와 `thread_id` 기반 메모리. 현재의 "프론트 history 3턴" 방식을 대체.
++5. 신규 기능: 대화 이력 RDB 저장 → 인기 가맹점 집계(`GROUP BY region, category`) → 주간 리포트 자동 발송.
++   - APScheduler로 3시간 주기 집계.
++   - `report.py`의 PDF 로직을 재사용.
++   - 멀티 워커나 `--reload` 환경에서 잡이 중복 실행되지 않게 주의.
++   - 현재 DB, 스케줄러, 메일 관련 코드는 없음.
+diff --git a/REPLY_PLAN.md b/REPLY_PLAN.md
+new file mode 100644
+index 0000000..275da24
+--- /dev/null
++++ b/REPLY_PLAN.md
+@@ -0,0 +1,102 @@
++# REPLY_PLAN.md — 추천 답변 생성 개선 계획
++
++표기: **[확인]** = 코드, 데이터, 실험 CSV로 확인함 · **[미검증]** = 가설 또는 추정 · **[계획]** = 아직 구현 안 됨
++범위: "분위기 좋은 한식집 추천해줘"처럼 **추천형 질문**에 답하는 경로(`rag_search` + Agent 최종 답변).
++조건 검색(`pandas_filter`)은 범위 밖이다. 배경 설명은 README "RAG 고도화" 절을 참조하고, 여기서는 반복하지 않는다.
++
++## 1. 현재 구현 [확인]
++
++```
++사용자 질문 → Agent(SYSTEM_PROMPT)가 rag_search 선택
++  → rewrite_query(): LLM이 검색 쿼리로 재작성 (실패 시 원본)
++  → vectorstore.similarity_search(k=10)            # vectordb/chroma_db, gemini-embedding-001 (3072차원)
++  → CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2") 점수 → top3
++  → "유사도 검색 결과 (3개): [1] 상호명: … | 위치: … | 주요품목: … | 디지털상품권: …"
++  → Agent가 SYSTEM_PROMPT "답변 원칙"에 따라 최종 답변 생성 (gemini-3.1-flash-lite, temperature 0.3)
++```
++코드: `src/chatbot.py`의 `QUERY_REWRITE_PROMPT`, `rewrite_query`, `rag_search`, `SYSTEM_PROMPT`.
++
++### 데이터 사실 (2026-12-15, `chroma.sqlite3` 읽기 전용 조회) [확인]
++
++- 벡터DB 문서 수는 **5,000건**이다. 전체 가맹점은 150,501건이므로 **약 3.3%만 인덱싱**되어 있다. 원인은 `rag_setup.py`의 `se.document_list[:5000]`이다.
++- 지역 분포가 크게 치우쳐 있다:
++  - 광주 1,600 / 경기 889 / 서울 595
++  - 부산 119 / 울산 26 / 제주 12
++  - 그래서 추천 결과의 지역 다양성과 정확도가 데이터 단계에서 이미 제한된다.
++- 문서 평균 길이는 **약 47자**다(`chroma:document` 기준). README의 "~120자"나 `chunk_tuning.py` 주석의 "~100자"와 다르다. 어느 쪽이든 chunk_size(500 이상)보다 짧아서, "청킹이 일어나지 않는다"는 결론은 유지된다.
++- 메타데이터 키는 `id`, `name`, `location`(시/도)뿐이다. 업종, 디지털 여부는 메타데이터에 없고 본문 텍스트에만 있다.
++- `rag_search`는 메타데이터 필터를 쓰지 않는다. 질문의 지역 조건은 Query Rewrite와 임베딩 유사도에만 의존한다.
++
++### 구현상 한계
++
++| 한계 | 분류 |
++|---|---|
++| 지역, 디지털 조건을 벡터 검색에서 강제하지 못함 | [확인] 코드 |
++| CrossEncoder가 영어 MS MARCO로 학습된 모델이라 한국어 관련성 판단이 약할 수 있음 | [미검증] |
++| "분위기", "혼밥" 같은 속성은 데이터(상호명, 지역, 품목)에 없음. 그래서 검색 품질과 무관하게 근거 있는 답변이 원천적으로 어려움 | [확인] 데이터 / [미검증] 영향 크기 |
++| RAGAS 평가는 별도 `ANSWER_PROMPT`(2~3문장)로 답변을 만든다. **실제 Agent 최종 답변은 평가 대상이 아님** | [확인] `experiments/ragas_comparison.py` |
++
++## 2. 도입된 기술과 도입 사유 [확인]
++
++| 기술 | 해결하려던 문제 | 커밋 |
++|---|---|---|
++| Query Rewrite | 구어체 질문과 정형 문서 간 어휘 불일치(recall) | `86fe1b9` |
++| CrossEncoder Reranker (k=10 → top3) | bi-encoder 순위의 정밀도 | `86fe1b9` |
++| 온톨로지(`category_taxonomy.py`) | 업종 표기 불일치. `pandas_filter`에만 적용되고 `rag_search`에는 미적용 | `2540bba` |
++| 청크 튜닝 (k=5 채택) | 실험 결과 k가 실질 변수. 단, 현재 코드는 rerank 구조로 바뀌어 k=10 후보를 씀 | README "RAG 파라미터 튜닝" |
++
++## 3. 비교 실험 결과 [확인]
++
++`experiments/ragas_comparison.csv` (질문 3개, 채점 LLM은 `gemini-3.1-flash-lite`, `AnswerRelevancy(strictness=1)`)
++- A = MMR k=5, rewrite/rerank 없음 (`b659338` 시점)
++- B = 현재 경로
++
++| 지표 | A_before | B_after | Δ |
++|---|:---:|:---:|:---:|
++| faithfulness | 0.2000 | 0.3333 | +0.133 |
++| answer_relevancy | 0.7859 | 0.8099 | +0.024 |
++| context_precision | 0.0000 | 0.0000 | 0 |
++| context_recall | 0.3333 | 0.1667 | −0.167 |
++
++질문별 faithfulness (A → B):
++- 한식집: 0.6 → 0.0
++- 서울 디지털 카페: 0.0 → 1.0 (B에서 "스터디카페 공유"가 제외됨)
++- 혼밥: 0.0 → 0.0
++
++해석:
++- 샘플이 3개뿐이라 **결론을 내릴 수 없는 수준**이다 [확인].
++- `context_precision`이 전부 0.0인 원인은 미확정이다 [미검증]. 가설은 다음과 같다.
++  - (a) 채점 LLM 응답 파싱 실패. Gemini의 `list[dict]` content 문제가 RAGAS 내부에서도 발생했을 수 있다.
++  - (b) reference가 "조건 서술형"이라 개별 context와 매칭되지 않는다. 단, 상호명형 reference를 쓴 `ragas_result.csv`도 0.0이라 (b)만으로는 설명되지 않는다.
++  - (c) RAGAS 0.4.3 legacy 지표와 `LangchainLLMWrapper` 조합 문제.
++
++## 4. 향후 개발 순서 [계획]
++
++각 단계는 **측정 → 변경 → 같은 평가셋으로 재측정**한다. 단계마다 변경 변수는 하나만 둔다.
++
++1. **평가 기반 정비** (코드 동작 변경 없음)
++   - `context_precision` 0.0 원인 조사:
++     - RAGAS 디버그 로그로 채점 프롬프트와 응답 원문을 확인한다.
++     - `LLMContextPrecisionWithReference` 등 현행 클래스로 교체해 본다.
++     - 수동 라벨 3건과 대조한다.
++   - 평가 질문을 3개에서 20개 이상으로 늘린다. 지역 명시, 지역 미명시, 디지털 조건, 속성형("분위기")을 섞는다.
++   - 평가 경로에 **실제 Agent 최종 답변 모드**(`process_query`)를 추가한다.
++   - 깨진 `experiments/ragas_eval.py`는 정리하거나 삭제한다.
++2. **인덱스 커버리지 확대**
++   - 5,000건 제한을 해제하거나 지역 층화 샘플링을 한다.
++   - 메타데이터에 `category`(온톨로지 대분류), `digital`을 추가한다.
++   - 비용이 들고 DB를 재생성해야 하므로 **사용자 승인 필요**하다. 기존 DB는 백업한다.
++3. **하이브리드 검색**
++   - 질문에서 지역을 추출(`extract_area_category` 재사용)하고 Chroma `filter={"location": ...}`를 적용한다.
++   - 비교 대상: 필터 없음 / 필터 있음.
++4. **한국어 Reranker 비교**
++   - 후보 [미검증]: `BAAI/bge-reranker-v2-m3`, `Dongjin-kr/ko-reranker`.
++   - 지금의 ms-marco 모델과 같은 평가셋으로 비교한다. 지연시간과 Railway 메모리도 함께 측정한다.
++5. **답변 생성 프롬프트**
++   - 데이터에 없는 속성(분위기 등)은 "데이터로 확인 불가"라고 명시하게 한다.
++   - 근거가 된 가맹점만 언급하게 한다(faithfulness 개선 목적).
++6. **후보 수, top-n 튜닝**: k(10/20) × top-n(3/5) 조합을 비교한다.
++
++산출물 규칙:
++- 각 실험의 결과는 `experiments/<실험명>.csv`에 저장한다.
++- 요약은 README 실험 절에 추가한다. 이 문서에는 결론과 다음 단계만 갱신한다.
+diff --git a/PROGRESS.md b/PROGRESS.md
+new file mode 100644
+index 0000000..941ec83
+--- /dev/null
++++ b/PROGRESS.md
+@@ -0,0 +1,46 @@
++# PROGRESS.md — 개발 진행 기록
++
++주요 기능 개발이 끝날 때마다 맨 위 "기록"에 항목을 추가한다(규칙: `AGENTS.md` §6). 최신 항목이 위에 온다.
++현재 상태 전체는 `HANDOVER.md`, 추천 답변 계획은 `REPLY_PLAN.md`를 참고한다.
++
++## 항목 템플릿
++
++```markdown
++### YYYY-MM-DD — <기능명> (`<커밋 해시>`)
++- 구현 내용:
++- 수정 이유:
++- 검증 결과: <실행한 명령과 결과 / 미검증 사유>
++- 미해결 사항:
++- 다음 작업:
++```
++
++## 현재 진행 중 / 다음 작업
++
++`HANDOVER.md` §7과 같은 순서다.
++1. 커밋된 env 파일을 추적에서 제외 (사용자 승인 필요)
++2. README와 코드 불일치 수정
++3. RAGAS 평가 정비와 `context_precision` 0.0 원인 조사 (`REPLY_PLAN.md` §4-1)
++4. LangGraph checkpointer 기반 메모리
++5. 대화 이력 RDB 저장 → 인기 가맹점 집계 → 주간 리포트 (APScheduler)
++
++## 기록
++
++### 2026-12-15 — 인수인계 문서 작성
++- 구현 내용: `AGENTS.md`, `HANDOVER.md`, `REPLY_PLAN.md`, `PROGRESS.md`를 작성했다. 코드, DB, 설정은 변경하지 않았다.
++- 검증 결과: pytest 미실행(Gemini 한도 소모). 벡터DB는 읽기 전용 조회만 했다(5,000건, 3072차원).
++- 미해결 사항: `HANDOVER.md` §6 참고.
++
++### 이전 이력 (git log 요약, 상세는 각 커밋과 README 참고)
++
++| 날짜 | 커밋 | 내용 |
++|---|---|---|
++| 2026-09-19~20 | `19b04c7`, `1176932`, `ed59388`, `8253c70` | Railway/Vercel 배포, 배포용 requirements 최소화, CORS |
++| 2026-09-14 | `39aa58f` | Query Rewrite + Reranker 전/후 RAGAS 비교 |
++| 2026-09-11 | `86fe1b9` | Query Rewrite + CrossEncoder Reranker |
++| 2026-08-23 | `2540bba` | 카테고리 온톨로지(`category_taxonomy.py`)와 시각화 |
++| 2026-07-27 | `86bb07e` | MCP 서버 비활성화 |
++| 2026-07-22 | `254fcfa`, `307e3a7` | RAGAS 평가 도입, LLM을 `gemini-3.1-flash-lite`로 변경 |
++| 2026-06-18 | `950d697` | Tool 4 `market_analysis`(입지 분석) |
++| 2026-06-16 | `b8cb043` | 청크/k 튜닝 실험 |
++| 2026-06-14 | `093719b`, `c0fef60` | pytest 도입, Gemini 임베딩 전환, LangSmith |
++| 2026-06-03 | `ea1b7c8`, `b5881c6`, `df4e219`, `dc54489` | FastAPI 백엔드, React 전환, Tool-calling Agent, 보고서·인사이트 페이지 |
