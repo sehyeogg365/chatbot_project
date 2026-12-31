@@ -6,9 +6,12 @@ import QuestionGuide from './pages/QuestionGuide'
 import Architecture from './pages/Architecture'
 import DataInsights from './pages/DataInsights'
 import Report from './pages/Report'
+import { Login, Weekly } from './pages/Preview'
 import styles from './App.module.css'
 
 const PAGES = {
+  weekly: Weekly,
+  login: Login,
   manual:       Manual,
   guide:        QuestionGuide,
   architecture: Architecture,

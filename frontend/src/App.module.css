@@ -11,3 +11,8 @@
   overflow: hidden;
   min-width: 0;
 }
+
+@media (max-width: 760px) {
+  .appLayout { flex-direction: column; height: 100dvh; }
+  .main { min-height: 0; }
+}
