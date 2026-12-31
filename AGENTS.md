@@ -10,6 +10,7 @@
 - 버그는 HANDOVER.md §2·6, 신규 기능은 §1~3, 배포는 §5
 - RAG는 REPLY_PLAN.md 해당 절(구현·기술·실험·계획)
 - 상세 실험·UI·API·실행은 README.md 해당 절
+- 고도화 전략·신규 기능 기획·개발 우선순위는 ROADMAP.md 해당 절
 - 과거 변경은 대상 CHANGE.md, 필요시 changes.diff
 
 ## 1. 절대 규칙
