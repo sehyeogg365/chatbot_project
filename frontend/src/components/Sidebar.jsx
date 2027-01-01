@@ -1,7 +1,6 @@
 import styles from './Sidebar.module.css'
 
 const NAV_ITEMS = [
-  { id: 'login', icon: '👤', label: '로그인' },
   { id: 'weekly', icon: '📈', label: '주간 인기 가맹점' },
   { id: 'manual',       icon: '📖', label: '사용자 매뉴얼' },
   { id: 'guide',        icon: '💡', label: '질문 유형 가이드' },

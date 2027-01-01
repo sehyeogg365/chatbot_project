@@ -11,7 +11,6 @@ import styles from './App.module.css'
 
 const PAGES = {
   weekly: Weekly,
-  login: Login,
   manual:       Manual,
   guide:        QuestionGuide,
   architecture: Architecture,
@@ -26,9 +25,15 @@ export default function App() {
 
   return (
     <div className={styles.appLayout}>
+      <header className={styles.account}>
+        <button onClick={() => setPage('login')}>로그인</button>
+        <button className={styles.signup} onClick={() => setPage('signup')}>회원가입</button>
+      </header>
       <Sidebar current={page} onNavigate={setPage} />
       <main className={styles.main}>
-        <Page />
+        {page === 'login' || page === 'signup'
+          ? <Login key={page} join={page === 'signup'} onNavigate={setPage} />
+          : <Page />}
       </main>
     </div>
   )

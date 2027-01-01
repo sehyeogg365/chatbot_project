@@ -2,8 +2,7 @@ import { useState } from 'react'
 import { AreaChart, Area, XAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts'
 import s from './Preview.module.css'
 
-export function Login() {
-  const [join, setJoin] = useState(false)
+export function Login({ join, onNavigate }) {
   const [notice, setNotice] = useState('')
   const demo = method => setNotice(method + ' 체험이 완료됐습니다. 정보는 저장되지 않습니다.')
   return <div className={s.scroll}>
@@ -23,7 +22,7 @@ export function Login() {
           {join && <label><input type="checkbox"/> 주간 인기 가맹점 메일 받기 (선택)</label>}
           <button className={s.primary}>{join ? '가입하기' : '로그인'}</button>
         </form>
-        <button className={s.link} onClick={() => { setJoin(!join); setNotice('') }}>
+        <button className={s.link} onClick={() => onNavigate(join ? 'login' : 'signup')}>
           {join ? '로그인으로 돌아가기' : '처음이신가요? 회원가입'}</button>
         <small role="status">{notice || '예시 계정입니다. 실제 로그인이나 메일 발송은 진행되지 않습니다.'}</small>
       </div>
